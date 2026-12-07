@@ -156,6 +156,9 @@
   .sess-card ul{list-style:none;margin:0;padding:0}
   .sess-card li{display:flex;justify-content:space-between;padding:6px 0;border-top:1px solid var(--line-soft);font-size:14px}
   .sess-card li .sv{font-family:var(--mono);color:var(--ink-soft);font-size:13px}
+  #view-report select{max-width:100%;padding:8px;font:inherit}
+  #view-report .repline{gap:8px;overflow-wrap:anywhere}
+  #view-report .repline b{text-align:right}
   .subtabs{display:flex;gap:6px;margin-bottom:14px}
   .subtabs button{flex:1;padding:9px;border:1px solid var(--line);background:var(--card);border-radius:10px;font:inherit;font-weight:600;font-size:14px;color:var(--ink-soft);cursor:pointer}
   .subtabs button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
@@ -319,7 +322,7 @@
 "use strict";
 
 // 앱 버전 — 업데이트 반영 확인용. 새로 배포할 때마다 올린다.
-var APP_VERSION="v1.7.3";
+var APP_VERSION="v1.8";
 
 /* ============================================================
    상수 · 연구 근거 (RPE/RIR + Epley)
@@ -450,7 +453,7 @@ var APP_VERSION="v1.7.3";
   function isAssist(en){return !!(en&&en.mode==="assist");}
   function assistDefault(name){return /어시스트|assist|assisted/i.test(name||"");}
   function setKg(en,st){var w=toKg(st.weight,en.unit);
-    if(isAssist(en)){var bw=+settings.bodyweightKg||70;return Math.max(0,bw-w);}return w;}
+    if(isAssist(en)){var bw=+en.bodyweightKg||+settings.bodyweightKg||70;return Math.max(0,bw-w);}return w;}
   var FATIGUE_FACTOR=0.97;  // 다음 세트는 피로 누적 → 추정 1RM을 약간 낮춰서 예측(세트 간 횟수 하락 반영)
   // 부위별 목표 반복 범위 (RP Strength 자료 기반): 대근육(가슴/등/하체/코어) 8~12, 소근육(어깨/팔) 10~15
   function repRangeFor(bodyPart){return (bodyPart==="어깨"||bodyPart==="팔")?{lo:10,hi:15}:{lo:8,hi:12};}
@@ -544,7 +547,7 @@ var APP_VERSION="v1.7.3";
     var mode=e.mode||(last&&last.mode)||(assistDefault(name)?"assist":"weight");
     e.mode=mode;save(K.exercises,exercises);   // 종목 카탈로그에 계산 방식 기억
     var seed=last?{weight:last.set.weight,reps:last.set.reps}:{weight:"",reps:""};
-    active.entries.push({exercise:name,bodyPart:e.bodyPart,unit:unit,mode:mode,memo:last?last.memo:"",
+    active.entries.push({exercise:name,bodyPart:e.bodyPart,unit:unit,mode:mode,bodyweightKg:+settings.bodyweightKg||70,equipment:(lastSessionEntry(name)?.en.equipment||""),memo:last?last.memo:"",
       sets:[{weight:seed.weight,reps:seed.reps,rir:null}]});
     persistActive();renderToday();
   }
@@ -721,11 +724,12 @@ var APP_VERSION="v1.7.3";
         '</div>'+
         '<button class="btn sm danger" data-act="rmEntry" data-ei="'+ei+'">삭제</button>'+
       '</div></div>'+lastHTML+
+      '<input class="memo" data-gear="'+ei+'" aria-label="장비 이름" placeholder="장비 이름 (선택)" maxlength="80" value="'+esc(en.equipment||"")+'">'+
       '<input class="memo" data-memo="'+ei+'" placeholder="메모… (그립·시트 높이·컨디션 등)" value="'+esc(en.memo||"")+'">'+
       '<div class="inc-row"><span class="inc-lbl">계산 방식</span><span class="unit-mini" title="어시스트=체중에서 입력 무게만큼 덜어줌">'+
         '<button data-act="setMode" data-ei="'+ei+'" data-m="weight" class="'+(!isAssist(en)?"on":"")+'">일반</button>'+
         '<button data-act="setMode" data-ei="'+ei+'" data-m="assist" class="'+(isAssist(en)?"on":"")+'">어시스트</button>'+
-      '</span>'+(isAssist(en)?'<span class="inc-lbl">체중 '+fmt(fromKg(+settings.bodyweightKg||70,en.unit))+en.unit+' − 입력</span>':'')+'</div>'+
+      '</span>'+(isAssist(en)?'<span class="inc-lbl">체중 '+fmt(fromKg(+en.bodyweightKg||+settings.bodyweightKg||70,en.unit))+en.unit+' − 입력</span>':'')+'</div>'+
       '<div class="setgrid set-head'+(settings.rirEnabled===false?' no-rir':'')+'"><div></div><div>'+(isAssist(en)?'어시스트':'무게')+'('+esc(en.unit)+')</div><div></div><div>횟수</div>'+(settings.rirEnabled===false?'':'<div>RIR</div>')+'<div></div></div>';
     en.sets.forEach(function(st,si){
       var g=el("div",{class:"setgrid"+(st.done?" done":"")+(settings.rirEnabled===false?' no-rir':'')});
@@ -762,7 +766,7 @@ var APP_VERSION="v1.7.3";
     var curE1=estimate1RM(loadKg,+st.reps,st.rir!=null?+st.rir:null);   // 이번 세트 기준 e1RM (RIR 반영)
     var inc=detectInc(en);  // 입력 데이터로 이 종목의 증량 단위를 추론
     var exObj=findEx(en.exercise);var best=exObj?exObj.best1RM:0;
-    var rr=repRangeFor(en.bodyPart), bw=+settings.bodyweightKg||70;
+    var rr=repRangeFor(en.bodyPart), bw=+en.bodyweightKg||+settings.bodyweightKg||70;
     if(st.warmup&&!best)return {pr:false,html:'<span class="em">💡</span><div>웜업 기록이에요. 본세트 완료 후 다음 세트를 추천해요.</div>'};
     // 최고 기록 갱신 시 도전 멘트: 3대운동은 1RM(×3회), 나머지는 목표횟수의 최고 무게
     if(!st.warmup && !isAssist(en) && best>0 && curE1>best*1.001 && +st.reps<=12){
@@ -836,6 +840,7 @@ var APP_VERSION="v1.7.3";
       if(+st.weight>0||+st.reps>0)ensureTimerStarted();
       persistActive();updateLiveVol();return;
     }
+    if(active&&e.target.matches("input[data-gear]")){active.entries[+e.target.dataset.gear].equipment=e.target.value;persistActive();return;}
     var m=e.target.closest("input[data-memo]");if(!m||!active)return;
     active.entries[+m.getAttribute("data-memo")].memo=m.value;persistActive();  // 재렌더 없이 저장(포커스 유지)
   });
@@ -892,7 +897,7 @@ var APP_VERSION="v1.7.3";
         sets=[];var n=Math.max(1,it.targetSets||1);
         for(var i=0;i<n;i++)sets.push({weight:"",reps:(it.targetReps||""),rir:null});
       }
-      active.entries.push({exercise:it.exercise,bodyPart:it.bodyPart||bodyPartFor(it.exercise),unit:unit,mode:mode,memo:(le?le.en.memo:(last?last.memo:""))||"",sets:sets});
+      active.entries.push({exercise:it.exercise,bodyPart:it.bodyPart||bodyPartFor(it.exercise),unit:unit,mode:mode,bodyweightKg:+settings.bodyweightKg||70,equipment:le?.en.equipment||"",memo:(le?le.en.memo:(last?last.memo:""))||"",sets:sets});
     });save(K.exercises,exercises);}
     persistActive();renderToday();
   }
@@ -900,14 +905,15 @@ var APP_VERSION="v1.7.3";
     if(!active)return;
     // 완료 체크된 세트만 기록·볼륨에 반영
     var uncheckedCount=0;
-    function realSet(en,s){return +s.reps>0 && (isAssist(en)||+s.weight>0);}  // 어시스트는 무게 0(순수 체중)도 유효
+    function realSet(en,s){return +s.reps>0 && s.weight!=null && String(s.weight).trim()!=="" && (isAssist(en)?+s.weight>=0:+s.weight>0);}  // 어시스트는 무게 0(순수 체중)도 유효
     active.entries.forEach(function(en){en.sets.forEach(function(s){if(!s.done&&realSet(en,s))uncheckedCount++;});});
     var kept=active.entries.filter(function(en){return en.sets.some(function(s){return s.done&&realSet(en,s);});});
-    kept.forEach(function(en){en.sets=en.sets.filter(function(s){return s.done&&realSet(en,s);});});
     if(kept.length===0){if(confirm("완료 체크한 세트가 없습니다. 운동을 취소할까요?")){active=null;save(K.active,null);if(timerInt){clearInterval(timerInt);timerInt=null;}renderToday();}return;}
     if(uncheckedCount>0 && !confirm("완료 체크 안 한 세트 "+uncheckedCount+"개는 저장되지 않습니다. 종료할까요?"))return;
+    kept.forEach(function(en){en.sets=en.sets.filter(function(s){return s.done&&realSet(en,s);});});
+    kept.forEach(function(en){if(isAssist(en)&&!en.bodyweightKg)en.bodyweightKg=+settings.bodyweightKg||70;});
     var durationSec=active.startTs?Math.floor((Date.now()-active.startTs)/1000):0;
-    var volKg=0,prs=[];
+    var volKg=0;
     kept.forEach(function(en){
       var exo=ensureEx(en.exercise,en.bodyPart);var bestE1=exo.best1RM;
       en.sets.forEach(function(s){
@@ -915,7 +921,7 @@ var APP_VERSION="v1.7.3";
         var e1=estimateSet1RM(en,s);
         if(e1>bestE1)bestE1=e1;
       });
-      if(bestE1>exo.best1RM*1.001){if(exo.best1RM>0)prs.push({name:en.exercise,e1:bestE1,prev:exo.best1RM,unit:en.unit});exo.best1RM=bestE1;}
+      if(bestE1>exo.best1RM*1.001){exo.best1RM=bestE1;}
     });
     var sess={id:active.id,date:active.date,startTs:active.startTs,endTs:Date.now(),durationSec:durationSec,entries:kept,totalVolume:volKg};
     var rid=active.routineId,removedFromRoutine=(active.routineRemoved||[]).slice();
@@ -938,7 +944,7 @@ var APP_VERSION="v1.7.3";
         }
       }
     }
-    showSummary(sess,prs);
+    showSummary(sess,trainingReport(sessions).events.filter(e=>e.id===sess.id));
   }
 
   // 추정 소모 칼로리: MET 기반 (Compendium of Physical Activities, 저항운동 ~5.0 MET)
@@ -1073,7 +1079,7 @@ var APP_VERSION="v1.7.3";
       P.push('<text x="40" y="'+py+'" font-family="'+FF+'" font-size="14" font-weight="700" fill="#E0662A">🔥 이번 세션 신기록</text>');
       prs.slice(0,3).forEach(function(p,i){
         var ly=py+22+i*28;
-        P.push('<text x="46" y="'+ly+'" font-family="'+FF+'" font-size="14" fill="#E0662A">'+esc(p.name)+' — 추정 1RM '+esc(fmt(fromKg(p.e1,p.unit))+p.unit)+' 갱신</text>');
+        P.push('<text x="46" y="'+ly+'" font-family="'+FF+'" font-size="14" fill="#E0662A">'+esc(p.name)+' · '+esc(p.label)+' '+fmt(p.value)+esc(p.unit)+' 갱신</text>');
       });
     }
     P.push('</svg>');
@@ -1082,7 +1088,7 @@ var APP_VERSION="v1.7.3";
 
   function showSummary(sess,prs){
     openSheet(
-      buildSummarySVG(sess,prs)+
+      buildSummarySVG(sess,prs)+(prs.length?'<h3>이번 운동 개인 기록</h3>'+eventList(prs):'')+
       '<div class="btn-row" style="margin-top:14px">'+
         '<button class="btn ghost" id="saveImg">📷 이미지 저장</button>'+
         '<button class="btn primary" id="closeSum">확인</button>'+
@@ -1142,6 +1148,7 @@ var APP_VERSION="v1.7.3";
           input.step=field==='reps'?'1':field==='rir'?'0.5':'any';
           if(field==='rir')input.max='10';else input.required=true;
         });
+        var gear=card.querySelector('[data-gear]');gear.dataset.field='equipment';gear.dataset.e=ei;
         var memo=card.querySelector('[data-memo]');
         memo.setAttribute('data-field','memo');memo.setAttribute('data-e',ei);memo.setAttribute('aria-label','메모');
         $$(card,'input[data-chk]').forEach(function(input){
@@ -1591,8 +1598,230 @@ var APP_VERSION="v1.7.3";
   }
   var WEEKDAYS=["월","화","수","목","금","토","일"];
   var repSelDay=-1;  // 리포트에서 선택한 요일(0~6)
+  // v1.8 리포트는 완료 기록에서 매번 파생한다. 원본이나 카탈로그의 best1RM을 수정하지 않는다.
+  const dayStamp=date=>Date.parse(date+"T00:00:00Z")/86400000;
+  const dateAt=day=>new Date(day*86400000).toISOString().slice(0,10);
+  const weekOf=day=>day-(day+3)%7;
+  const latest=arr=>arr[arr.length-1];
+  function monthsBefore(day,months){
+    const d=new Date(day*86400000), n=d.getUTCDate();
+    d.setUTCDate(1);d.setUTCMonth(d.getUTCMonth()-months);
+    const end=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0));
+    d.setUTCDate(Math.min(n,end.getUTCDate()));return d.getTime()/86400000;
+  }
+  function representative(rows){
+    const loaded=rows.filter(r=>r.kg>0);
+    const normal=loaded.filter(r=>r.reps<=12);
+    const candidates=normal.length?normal:loaded;
+    if(!candidates.length)return null;
+    return {value:Math.max(...candidates.map(r=>r.kg*(1+r.reps/30))),low:!normal.length};
+  }
+  function trainingReport(source){
+    const groups=new Map(),events=[],days=new Set();
+    let sets=0,volume=0;
+    const ordered=source.slice().sort((a,b)=>a.date.localeCompare(b.date)||(a.endTs||0)-(b.endTs||0));
+    for(const s of ordered){
+      const day=dayStamp(s.date);if(!Number.isFinite(day))continue;
+      const byGroup=new Map();let count=0,sessionVolume=0;
+      for(const en of s.entries||[]){
+        const gear=(en.equipment||'').trim(), assist=isAssist(en);
+        const key=JSON.stringify([en.exercise,gear,assist]);
+        for(const st of en.sets||[]){
+          const reps=+st.reps,w=+st.weight;
+          if(st.done===false||!Number.isInteger(reps)||reps<=0||st.weight==null||String(st.weight).trim()===''||!Number.isFinite(w)||w<0||(!assist&&!w))continue;
+          count++;sessionVolume+=setKg(en,st)*reps;
+          if(st.warmup||st.dropSet)continue;
+          if(!groups.has(key))groups.set(key,{name:en.exercise,gear,assist,part:en.bodyPart,points:[]});
+          if(!byGroup.has(key))byGroup.set(key,[]);
+          const load=toKg(w,en.unit);
+          const kg=assist?(en.bodyweightKg>0?Math.max(0,en.bodyweightKg-load):null):load;
+          byGroup.get(key).push({kg,load,reps,w,unit:en.unit,rir:st.rir});
+        }
+      }
+      if(count){days.add(day);sets+=count;volume+=Number.isFinite(s.totalVolume)?s.totalVolume:sessionVolume;}
+      for(const [key,rows] of byGroup)groups.get(key).points.push({day,id:s.id,rows,estimate:representative(rows)});
+    }
+    for(const g of groups.values()){
+      const best=new Map(),daily=new Map();
+      function record(p,key,label,value,unit,detail=''){
+        const old=best.get(key);
+        if(old!=null&&value>old+0.00001)events.push({id:p.id,day:p.day,name:g.name,gear:g.gear,label,value,unit,detail});
+        best.set(key,Math.max(old||0,value));
+      }
+      for(const p of g.points){
+        const rows=p.rows.filter(r=>r.kg>0),repBest=new Map();
+        for(const r of p.rows){
+          const k=r.load.toFixed(3);
+          if(!repBest.has(k)||r.reps>repBest.get(k).reps)repBest.set(k,r);
+        }
+        for(const [k,r] of repBest)record(p,'rep'+k,'동일 중량 횟수',r.reps,'회',(g.assist?'보조 ':'')+fmt(r.w)+r.unit);
+        if(!rows.length)continue;
+        record(p,'weight','최고 중량',Math.max(...rows.map(r=>r.kg)),'kg');
+        record(p,'set','세트 볼륨',Math.max(...rows.map(r=>r.kg*r.reps)),'kg');
+        if(!p.estimate.low)record(p,'estimate','추정 1RM',p.estimate.value,'kg');
+        const previous=daily.get(p.day);
+        daily.set(p.day,{p,value:(previous?previous.value:0)+rows.reduce((n,r)=>n+r.kg*r.reps,0)});
+      }
+      for(const {p,value} of daily.values())record(p,'day','일간 종목 볼륨',value,'kg');
+    }
+    events.sort((a,b)=>b.day-a.day);
+    return {groups:[...groups.values()],events,days:days.size,sets,volume};
+  }
+  function weeklySeries(points){
+    const buckets=new Map();
+    for(const p of points.filter(p=>p.estimate)){
+      const w=weekOf(p.day);if(!buckets.has(w))buckets.set(w,[]);buckets.get(w).push(p.estimate);
+    }
+    const weeks=[];
+    for(const [day,all] of buckets){
+      const reliable=all.filter(e=>!e.low);
+      const vals=(reliable.length?reliable:all).map(e=>e.value).sort((a,b)=>a-b);
+      const i=Math.floor(vals.length/2);
+      const w={day,value:(vals[i]+vals[Math.floor((vals.length-1)/2)])/2,low:!reliable.length};
+      weeks.push(w);
+      const window=weeks.filter(x=>x.day>=day-21&&!x.low);
+      if(window.length>=3)w.mean=window.reduce((s,x)=>s+x.value,0)/window.length;
+    }
+    return weeks;
+  }
+  function trendFor(weeks){
+    const series=weeks.filter(x=>!x.low);if(series.length<4||latest(series).day-series[0].day<35)return null;
+    const x=series.reduce((s,w)=>s+w.day,0)/series.length,y=series.reduce((s,w)=>s+w.value,0)/series.length;
+    const m=series.reduce((s,w)=>s+(w.day-x)*(w.value-y),0)/series.reduce((s,w)=>s+(w.day-x)**2,0);
+    return {at:d=>y+(d-x)*m,first:series[0].day,last:latest(series).day};
+  }
+  function growthChart(points,weeks,trend){
+    if(!weeks.length)return '<p class="muted">선택 기간에 계산 가능한 세트가 없어요.</p>';
+    const dots=points.filter(p=>p.estimate);
+    const start=weeks[0].day,end=Math.max(start+7,latest(dots).day);
+    const values=dots.map(p=>p.estimate.value);
+    if(trend)values.push(trend.at(trend.first),trend.at(trend.last));
+    weeks.forEach(w=>{if(w.mean!=null)values.push(w.mean);});
+    const min=Math.max(0,Math.floor(Math.min(...values))-1),max=Math.ceil(Math.max(...values))+1;
+    const x=d=>42+(d-start)/(end-start)*248,y=v=>120-(v-min)/(max-min)*98;
+    function line(a,b,c,d,color,dash=''){return '<line x1="'+x(a)+'" y1="'+y(b)+'" x2="'+x(c)+'" y2="'+y(d)+'" stroke="'+color+'" stroke-width="2" stroke-dasharray="'+dash+'"/>';}
+    let svg='<svg viewBox="0 0 300 145" role="img" aria-label="종목별 추정 1RM 변화, kg 단위" style="width:100%"><g font-size="10" fill="currentColor"><text x="1" y="26">'+fmt(max)+'</text><text x="1" y="120">'+fmt(min)+'</text><text x="42" y="142">'+dateAt(start).slice(2)+'</text><text x="290" y="142" text-anchor="end">'+dateAt(end).slice(2)+'</text></g>';
+    for(const p of dots)svg+='<circle cx="'+x(p.day)+'" cy="'+y(p.estimate.value)+'" r="3" fill="'+(p.estimate.low?'white':'#8498ad')+'" stroke="#8498ad"/>';
+    weeks.forEach((w,i)=>{
+      const prev=weeks[i-1];if(prev&&w.day-prev.day===7){
+        svg+=line(prev.day,prev.value,w.day,w.value,'#375678');
+        if(prev.mean!=null&&w.mean!=null)svg+=line(prev.day,prev.mean,w.day,w.mean,'#118269');
+      }
+      svg+='<circle cx="'+x(w.day)+'" cy="'+y(w.value)+'" r="2.5" stroke="#375678" fill="'+(w.low?'white':'#375678')+'"/>';
+      if(w.mean!=null)svg+='<circle cx="'+x(w.day)+'" cy="'+y(w.mean)+'" r="2" fill="#118269"/>';
+    });
+    if(trend)svg+=line(trend.first,trend.at(trend.first),trend.last,trend.at(trend.last),'#bd6819','5 4');
+    return svg+'</svg><small>점 · 세션　남색 · 주간 중앙값　초록 · 4주 평균　점선 · 장기 추세<br>빈 점은 13회 이상으로 추정한 참고값이에요.</small>';
+  }
+  function plateauHint(g){
+    const last=latest(g.points),week=weekOf(last.day);
+    if(dayStamp(todayISO())-last.day>14)return '';
+    const recent=[week-14,week-7,week].map(w=>g.points.filter(p=>weekOf(p.day)===w));
+    if(recent.some(a=>!a.length))return '';
+    const loads=[...new Set(last.rows.map(r=>r.load))].sort((a,b)=>g.assist?a-b:b-a);
+    for(const load of loads){
+      const atLoad=p=>p.rows.filter(r=>Math.abs(load-r.load)<0.0005);
+      const sets=recent.map(weekPoints=>weekPoints.map(atLoad).filter(a=>a.length).sort((a,b)=>Math.max(...b.map(r=>r.reps))-Math.max(...a.map(r=>r.reps)))[0]);
+      if(sets.some(a=>!a))continue;
+      const peak=sets.map(a=>Math.max(...a.map(r=>r.reps)));
+      if(!peak.every(n=>n===peak[0]))continue;
+      const n=Math.min(...sets.map(a=>a.length));
+      const total=a=>a.slice(0,n).reduce((s,r)=>s+r.reps,0);
+      const first=sets[2][0],label=(g.assist?'보조 ':'')+fmt(first.w)+first.unit;
+      let note='3주간 '+label+'에서 최고 '+peak[0]+'회예요. ';
+      if(total(sets[2])>total(sets[0]))note+='같은 세트 수의 총 반복은 '+total(sets[0])+' → '+total(sets[2])+'회로 늘었어요. ';
+      if(first.rir!=null&&+first.rir===0)return note+'다음 운동 첫 본세트 목표는 '+label+' × '+first.reps+'회예요. 지난번과 같은 자세로 반복한 뒤 RIR를 기록해 보세요.';
+      const range=repRangeFor(g.part);
+      if(first.reps>=range.hi){
+        const heavier=g.points.flatMap(p=>p.rows).filter(r=>r.unit===first.unit&&(g.assist?r.w<first.w:r.w>first.w)&&r.reps>=range.lo).sort((a,b)=>Math.abs(a.w-first.w)-Math.abs(b.w-first.w))[0];
+        if(heavier)return note+'다음 운동 첫 본세트 목표는 '+(g.assist?'보조 ':'')+fmt(heavier.w)+heavier.unit+' × '+range.lo+'회예요.';
+        return note+'다음 운동은 '+label+' × '+range.hi+'회를 유지하고 후속 세트도 같은 횟수를 목표로 해보세요.';
+      }
+      return note+'다음 운동 첫 본세트 목표는 '+label+' × '+(first.reps+1)+'회예요. 후속 세트는 지난 횟수를 유지해 보세요.';
+    }
+    return '';
+  }
+  let reportTab='운동량',groupIndex=0,growthMonths=3,prPeriod='주',prOffset=0;
+  function reportTabs(v){
+    const tabs=el('div',{class:'subtabs'});
+    for(const name of ['운동량','성장 분석','누적 성과']){
+      const b=el('button',{class:name===reportTab?'on':''},name);
+      b.onclick=()=>{reportTab=name;renderReport();};tabs.appendChild(b);
+    }
+    v.appendChild(tabs);
+  }
+  function metric(label,value){return '<div class="repline"><span>'+esc(label)+'</span><b>'+esc(value)+'</b></div>';}
+  function changeText(current,base,unit){
+    const delta=current-base;
+    return (delta>0?'+':'')+fmt(delta)+unit+' ('+(delta>0?'+':'')+fmt(100*delta/base)+'%)';
+  }
+  function eventList(events){
+    return events.length?events.map(e=>metric(dateAt(e.day).slice(5)+' · '+e.name+(e.gear?' · '+e.gear:''),e.label+' '+(e.detail?e.detail+' × ':'')+fmt(e.value)+e.unit)).join(''):'<p class="muted">이 기간에 갱신한 기록이 없어요.</p>';
+  }
+  function growthReport(v,data){
+    if(!data.groups.length){v.appendChild(el('div',{class:'card'},'본세트를 기록하면 종목별 성장 분석이 표시돼요.'));return;}
+    groupIndex=Math.min(groupIndex,data.groups.length-1);
+    const g=data.groups[groupIndex],today=dayStamp(todayISO());
+    const controls=el('div',{class:'card'},'<label>종목 · 장비 <select aria-label="종목과 장비">'+data.groups.map((g,i)=>'<option value="'+i+'" '+(i===groupIndex?'selected':'')+'>'+esc(g.name+' · '+(g.gear||'장비 미지정')+(g.assist?' · 어시스트':''))+'</option>').join('')+'</select></label><div class="subtabs" style="margin:12px 0 0">'+[1,3,6,12,0].map(m=>'<button data-month="'+m+'" class="'+(m===growthMonths?'on':'')+'">'+(m?m+'개월':'전체')+'</button>').join('')+'</div>');
+    controls.querySelector('select').onchange=e=>{groupIndex=+e.target.value;renderReport();};
+    $$(controls,'[data-month]').forEach(b=>b.onclick=()=>{growthMonths=+b.dataset.month;renderReport();});
+    v.appendChild(controls);
+    const points=g.points.filter(p=>!growthMonths||p.day>=monthsBefore(today,growthMonths));
+    const weeks=weeklySeries(points),trend=trendFor(weeks);
+    const card=html=>v.appendChild(el('div',{class:'card'},html));
+    card('<h2>추정 1RM · kg</h2>'+growthChart(points,weeks,trend)+'<p class="muted">'+(trend?'기간 추세 '+changeText(trend.at(trend.last),trend.at(trend.first),'kg'):'장기 추세 판단 보류 · 6주에 걸쳐 비교 가능한 주간 기록 4개가 필요해요.')+'</p>');
+    const eligible=g.points.filter(p=>p.estimate&&!p.estimate.low),now=latest(eligible);
+    if(now){
+      let html='<h2>기준 시점 대비 성장</h2><p>최근 비교 가능한 세션 · '+dateAt(now.day)+' · '+fmt(now.estimate.value)+'kg</p>';
+      for(const m of [0,1,3,6,12]){
+        const target=monthsBefore(now.day,m);
+        const base=m?latest(eligible.filter(p=>p.day<=target&&p.day>target-28)):eligible[0];
+        html+=metric(m?m+'개월 전':'최초 기록',base&&base!==now?dateAt(base.day)+' · '+changeText(now.estimate.value,base.estimate.value,'kg'):'비교 기록 부족');
+      }
+      card(html);
+    }
+    const p=latest(points);
+    if(p){
+      const earlier=points.slice(0,-1).flatMap(q=>q.rows);
+      let html='<h2>같은 조건에서 비교</h2><p class="muted">선택 기간의 이전 최고 → 최근 세션 최고</p>';
+      const compare=(label,arr,old,unit)=>metric(label,(old.length?fmt(Math.max(...old))+unit:'첫 기록')+' → '+fmt(Math.max(...arr))+unit);
+      for(const reps of new Set(p.rows.filter(r=>r.kg>0).map(r=>r.reps))){
+        const at=a=>a.filter(r=>r.reps===reps&&r.kg>0).map(r=>r.kg);
+        html+=compare(reps+'회 최고 유효 중량',at(p.rows),at(earlier),'kg');
+      }
+      for(const load of new Set(p.rows.map(r=>r.load))){
+        const at=a=>a.filter(r=>Math.abs(r.load-load)<0.0005).map(r=>r.reps);
+        const r=p.rows.find(r=>r.load===load);
+        html+=compare((g.assist?'보조 ':'')+fmt(r.w)+r.unit+' 최고 횟수',at(p.rows),at(earlier),'회');
+      }
+      card(html);
+    }
+    const hint=plateauHint(g);if(hint)card('<h2>다음 운동 목표</h2><p>'+esc(hint)+'</p>');
+    card('<small>본세트의 실제 반복으로 Epley 추정값을 계산해요. 13회 이상만 있는 세션은 성장률·추세·1RM PR에서 제외해요. 어시스트 운동은 당시 체중 기록이 있어야 유효 중량을 계산할 수 있어요.</small>');
+  }
+  function achievementReport(v,data){
+    function milestone(label,n,targets,unit){
+      const goal=targets.find(x=>x>n)||latest(targets);
+      return '<p>'+label+' · '+fmt(n)+' / '+fmt(goal)+unit+' ('+Math.min(100,Math.floor(n*100/goal))+'%)</p><progress style="width:100%" max="'+goal+'" value="'+Math.min(n,goal)+'"></progress>';
+    }
+    v.appendChild(el('div',{class:'card'},'<h2>누적 성과</h2>'+metric('운동한 날',fmt(data.days)+'일')+metric('총 운동 볼륨',fmt(data.volume)+'kg')+metric('완료 세트',fmt(data.sets)+'세트')+metric('개인 기록 갱신',fmt(data.events.length)+'회')));
+    v.appendChild(el('div',{class:'card'},'<h2>마일스톤</h2>'+milestone('운동 일수',data.days,[10,30,50,100,200,365,500,1000],'일')+milestone('누적 볼륨',data.volume,[10000,50000,100000,500000,1000000,5000000],'kg')));
+    const now=todayISO(),first=dayStamp(now.slice(0,7)+'-01');
+    const bounds=prPeriod==='주'?weekBounds(prOffset):{
+      startISO:dateAt(monthsBefore(first,-prOffset)),endISO:dateAt(monthsBefore(first,-prOffset-1)-1)
+    };
+    const box=el('div',{class:'card'},'<h2>개인 기록 갱신</h2><div class="subtabs">'+['주','월'].map(p=>'<button data-period="'+p+'" class="'+(prPeriod===p?'on':'')+'">'+(p==='주'?'주간':'월간')+'</button>').join('')+'</div>'+
+      '<div class="weeknav"><button class="icon-btn" data-offset="-1" aria-label="이전 기간">‹</button><span>'+bounds.startISO+' ~ '+bounds.endISO.slice(5)+'</span><button class="icon-btn" data-offset="1" aria-label="다음 기간" '+(prOffset===0?'disabled':'')+'>›</button></div>'+
+      eventList(data.events.filter(e=>e.day>=dayStamp(bounds.startISO)&&e.day<=dayStamp(bounds.endISO))));
+    $$(box,'[data-period]').forEach(b=>b.onclick=()=>{prPeriod=b.dataset.period;prOffset=0;renderReport();});
+    $$(box,'[data-offset]').forEach(b=>b.onclick=()=>{prOffset+=+b.dataset.offset;renderReport();});
+    v.appendChild(box);
+  }
   function renderReport(){
-    var v=$("#view-report");v.innerHTML="";
+    var v=$("#view-report");v.innerHTML="";reportTabs(v);
+    const data=trainingReport(sessions);
+    if(reportTab==='성장 분석')return growthReport(v,data);
+    if(reportTab==='누적 성과')return achievementReport(v,data);
     var cur=volByPartInWeek(weekOffset),prev=volByPartInWeek(weekOffset-1);
     var b=cur.bounds;
     var rangeLbl=(weekOffset===0?"이번 주":weekOffset===-1?"지난 주":(+b.startISO.slice(5,7))+"월 "+(Math.floor((+b.startISO.slice(8))/7)+1)+"주");
@@ -1654,12 +1883,8 @@ var APP_VERSION="v1.7.3";
     }
     v.appendChild(partCard);
 
-    var prs=weekPRs(cur.bounds);
-    if(prs.length){
-      var prCard=el("div",{class:"card"},'<h2>이번 주 기록 🔥</h2>');
-      prs.forEach(function(p){prCard.appendChild(el("div",{class:"rec pr",style:"margin-top:8px"},'<span class="em">🔥</span><div><b>'+esc(p.name)+'</b> 추정 1RM '+fmt(fromKg(p.e1,settings.unit))+settings.unit+'</div>'));});
-      v.appendChild(prCard);
-    }
+    const prs=data.events.filter(e=>e.day>=dayStamp(b.startISO)&&e.day<=dayStamp(b.endISO));
+    if(prs.length)v.appendChild(el('div',{class:'card'},'<h2>주간 개인 기록</h2>'+eventList(prs)));
   }
   function deltaHTML(cur,prev){
     if(prev<=0)return cur>0?'<span class="delta up">NEW</span>':'<span class="delta flat">—</span>';
@@ -1668,15 +1893,6 @@ var APP_VERSION="v1.7.3";
     if(pct<0)return '<span class="delta down">▼'+Math.abs(pct)+'%</span>';
     return '<span class="delta flat">±0%</span>';
   }
-  function weekPRs(b){
-    var beforeBest={},weekBest={};
-    sessions.forEach(function(s){s.entries.forEach(function(en){var be=0;en.sets.forEach(function(st){var e1=estimateSet1RM(en,st);if(e1>be)be=e1;});
-      if(s.date<b.startISO){if(be>(beforeBest[en.exercise]||0))beforeBest[en.exercise]=be;}
-      else if(s.date>=b.startISO&&s.date<=b.endISO){if(be>(weekBest[en.exercise]||0))weekBest[en.exercise]=be;}});});
-    var out=[];for(var k in weekBest){if(weekBest[k]>(beforeBest[k]||0)*1.001)out.push({name:k,e1:weekBest[k]});}
-    out.sort(function(a,b){return b.e1-a.e1;});return out.slice(0,6);
-  }
-
   // 운동 달력 팝업: 월별 그리드, 운동한 날 표시, 화살표로 월 이동, 날짜 탭 → 그날 기록
   function dayDetailHTML(iso){
     var ss=sessions.filter(function(s){return s.date===iso;});
