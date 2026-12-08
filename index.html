@@ -156,7 +156,12 @@
   .sess-card ul{list-style:none;margin:0;padding:0}
   .sess-card li{display:flex;justify-content:space-between;padding:6px 0;border-top:1px solid var(--line-soft);font-size:14px}
   .sess-card li .sv{font-family:var(--mono);color:var(--ink-soft);font-size:13px}
-  #view-report select{max-width:100%;padding:8px;font:inherit}
+  .growth-select{display:flex;align-items:center;gap:12px;font-weight:700}
+  .growth-select select{min-width:0;flex:1;padding:10px;border:1px solid var(--line);border-radius:10px;color:var(--ink);background:var(--card);font:inherit}
+  .growth-period{margin-top:12px;padding-bottom:0}
+  #view-report .card p,#view-report .card small{font-size:13px;line-height:1.5;color:var(--ink-soft)}
+  #view-report .card progress{accent-color:var(--accent)}
+  #view-report .repline b{font-family:var(--mono)}
   #view-report .repline{gap:8px;overflow-wrap:anywhere}
   #view-report .repline b{text-align:right}
   .subtabs{display:flex;gap:6px;margin-bottom:14px}
@@ -322,7 +327,7 @@
 "use strict";
 
 // 앱 버전 — 업데이트 반영 확인용. 새로 배포할 때마다 올린다.
-var APP_VERSION="v1.8";
+var APP_VERSION="v1.8.1";
 
 /* ============================================================
    상수 · 연구 근거 (RPE/RIR + Epley)
@@ -547,7 +552,7 @@ var APP_VERSION="v1.8";
     var mode=e.mode||(last&&last.mode)||(assistDefault(name)?"assist":"weight");
     e.mode=mode;save(K.exercises,exercises);   // 종목 카탈로그에 계산 방식 기억
     var seed=last?{weight:last.set.weight,reps:last.set.reps}:{weight:"",reps:""};
-    active.entries.push({exercise:name,bodyPart:e.bodyPart,unit:unit,mode:mode,bodyweightKg:+settings.bodyweightKg||70,equipment:(lastSessionEntry(name)?.en.equipment||""),memo:last?last.memo:"",
+    active.entries.push({exercise:name,bodyPart:e.bodyPart,unit:unit,mode:mode,bodyweightKg:+settings.bodyweightKg||70,memo:last?last.memo:"",
       sets:[{weight:seed.weight,reps:seed.reps,rir:null}]});
     persistActive();renderToday();
   }
@@ -687,7 +692,8 @@ var APP_VERSION="v1.8";
       $("#reorderBtn",rbar).onclick=openReorderSheet;
     }
     var entryList=el("div",{id:"entryList"});
-    active.entries.forEach(function(en,ei){entryList.appendChild(renderEntry(en,ei));});
+    const historyGroups=active.entries.length?collectTraining(sessions).groups:[];
+    active.entries.forEach(function(en,ei){entryList.appendChild(renderEntry(en,ei,historyGroups));});
     v.appendChild(entryList);
     enableDragSort(entryList,function(){return active.entries;},function(a){active.entries=a;if(active.routineId)active.routineOrderChanged=true;persistActive();renderToday();});
 
@@ -709,7 +715,7 @@ var APP_VERSION="v1.8";
     updateLiveVol();
   }
 
-  function renderEntry(en,ei){
+  function renderEntry(en,ei,historyGroups){
     var wrap=el("div",{class:"entry","data-row":"1","data-idx":String(ei)});
     var last=lastRecord(en.exercise);
     var lastHTML=last?'<button class="lastrec tap" data-act="history" data-ex="'+esc(en.exercise)+'">지난 기록: '+fmt(last.set.weight)+last.unit+' × '+last.set.reps+' · '+daysAgoLabel(last.date)+' ›</button>':'<div class="lastrec faint">첫 기록입니다</div>';
@@ -724,7 +730,6 @@ var APP_VERSION="v1.8";
         '</div>'+
         '<button class="btn sm danger" data-act="rmEntry" data-ei="'+ei+'">삭제</button>'+
       '</div></div>'+lastHTML+
-      '<input class="memo" data-gear="'+ei+'" aria-label="장비 이름" placeholder="장비 이름 (선택)" maxlength="80" value="'+esc(en.equipment||"")+'">'+
       '<input class="memo" data-memo="'+ei+'" placeholder="메모… (그립·시트 높이·컨디션 등)" value="'+esc(en.memo||"")+'">'+
       '<div class="inc-row"><span class="inc-lbl">계산 방식</span><span class="unit-mini" title="어시스트=체중에서 입력 무게만큼 덜어줌">'+
         '<button data-act="setMode" data-ei="'+ei+'" data-m="weight" class="'+(!isAssist(en)?"on":"")+'">일반</button>'+
@@ -744,23 +749,28 @@ var APP_VERSION="v1.8";
     });
     if(settings.rirEnabled!==false)wrap.appendChild(el("div",{class:"rir-note"},"RIR = 더 할 수 있었던 횟수 · 0~10회 · 비워도 됨"));
     wrap.appendChild(el("div",{class:"faint",style:"font-size:11px;margin-top:4px"},"세트 번호를 누르면 일반 → W(웜업) → D(드롭세트)로 바뀌어요"));
-    var rec=recForEntry(en);
-    if(rec)wrap.appendChild(el("div",{class:"rec"+(rec.pr?" pr":"")},rec.html));
+    if(historyGroups){
+      const rec=recForEntry(en,historyGroups);
+      if(rec){
+        const box=el("div",{class:"rec"+(rec.pr?" pr":"")},rec.html);
+        wrap.insertBefore(box,wrap.querySelector(".set-head"));
+      }
+    }
     wrap.appendChild(el("button",{class:"btn sm ghost",style:"margin-top:10px","data-act":"addSet","data-ei":String(ei)},"＋ 세트 추가"));
     return wrap;
   }
 
   // 기준 세트(완료한 마지막 세트) + 내 최고 1RM 으로 다음 세트의 중량×횟수를 예측
-  function recForEntry(en){
-    // 기준 세트: 완료 체크한 마지막 세트. 없으면 값이 채워진 마지막 세트.
-    var st=null,fb=null;
-    for(var i=en.sets.length-1;i>=0;i--){var s=en.sets[i];
-      if(!(+s.reps>0&&(isAssist(en)||+s.weight>0)))continue;
-      if(!fb||fb.warmup&&!s.warmup)fb=s;
-      if(s.done&&!s.warmup){st=s;break;}
+  function recForEntry(en,groups){
+    const st=en.sets.slice().reverse().find(s=>s.done&&!s.warmup&&!s.dropSet&&
+      Number.isInteger(+s.reps)&&+s.reps>0&&s.weight!=null&&String(s.weight).trim()!==''&&
+      Number.isFinite(+s.weight)&&+s.weight>=0&&setKg(en,s)>0);
+    if(!st){
+      const group=groups.find(g=>g.name===en.exercise&&g.assist===isAssist(en)&&g.gear===(en.equipment||'').trim());
+      if(!group)return null;
+      const plan=nextWorkoutPlan(group);
+      return {pr:false,html:planHTML(plan,en.unit)};
     }
-    st=st||fb;
-    if(!st)return null;
     var loadKg=setKg(en,st);
     if(loadKg<=0)return null;
     var curE1=estimate1RM(loadKg,+st.reps,st.rir!=null?+st.rir:null);   // 이번 세트 기준 e1RM (RIR 반영)
@@ -840,7 +850,6 @@ var APP_VERSION="v1.8";
       if(+st.weight>0||+st.reps>0)ensureTimerStarted();
       persistActive();updateLiveVol();return;
     }
-    if(active&&e.target.matches("input[data-gear]")){active.entries[+e.target.dataset.gear].equipment=e.target.value;persistActive();return;}
     var m=e.target.closest("input[data-memo]");if(!m||!active)return;
     active.entries[+m.getAttribute("data-memo")].memo=m.value;persistActive();  // 재렌더 없이 저장(포커스 유지)
   });
@@ -897,7 +906,7 @@ var APP_VERSION="v1.8";
         sets=[];var n=Math.max(1,it.targetSets||1);
         for(var i=0;i<n;i++)sets.push({weight:"",reps:(it.targetReps||""),rir:null});
       }
-      active.entries.push({exercise:it.exercise,bodyPart:it.bodyPart||bodyPartFor(it.exercise),unit:unit,mode:mode,bodyweightKg:+settings.bodyweightKg||70,equipment:le?.en.equipment||"",memo:(le?le.en.memo:(last?last.memo:""))||"",sets:sets});
+      active.entries.push({exercise:it.exercise,bodyPart:it.bodyPart||bodyPartFor(it.exercise),unit:unit,mode:mode,bodyweightKg:+settings.bodyweightKg||70,memo:(le?le.en.memo:(last?last.memo:""))||"",sets:sets});
     });save(K.exercises,exercises);}
     persistActive();renderToday();
   }
@@ -1148,7 +1157,6 @@ var APP_VERSION="v1.8";
           input.step=field==='reps'?'1':field==='rir'?'0.5':'any';
           if(field==='rir')input.max='10';else input.required=true;
         });
-        var gear=card.querySelector('[data-gear]');gear.dataset.field='equipment';gear.dataset.e=ei;
         var memo=card.querySelector('[data-memo]');
         memo.setAttribute('data-field','memo');memo.setAttribute('data-e',ei);memo.setAttribute('aria-label','메모');
         $$(card,'input[data-chk]').forEach(function(input){
@@ -1616,13 +1624,13 @@ var APP_VERSION="v1.8";
     if(!candidates.length)return null;
     return {value:Math.max(...candidates.map(r=>r.kg*(1+r.reps/30))),low:!normal.length};
   }
-  function trainingReport(source){
-    const groups=new Map(),events=[],days=new Set();
+  function collectTraining(source){
+    const groups=new Map(),days=new Set();
     let sets=0,volume=0;
     const ordered=source.slice().sort((a,b)=>a.date.localeCompare(b.date)||(a.endTs||0)-(b.endTs||0));
     for(const s of ordered){
       const day=dayStamp(s.date);if(!Number.isFinite(day))continue;
-      const byGroup=new Map();let count=0,sessionVolume=0;
+      const byGroup=new Map(),warmups=new Map();let count=0,sessionVolume=0;
       for(const en of s.entries||[]){
         const gear=(en.equipment||'').trim(), assist=isAssist(en);
         const key=JSON.stringify([en.exercise,gear,assist]);
@@ -1630,7 +1638,8 @@ var APP_VERSION="v1.8";
           const reps=+st.reps,w=+st.weight;
           if(st.done===false||!Number.isInteger(reps)||reps<=0||st.weight==null||String(st.weight).trim()===''||!Number.isFinite(w)||w<0||(!assist&&!w))continue;
           count++;sessionVolume+=setKg(en,st)*reps;
-          if(st.warmup||st.dropSet)continue;
+          if(st.warmup){warmups.set(key,{w,unit:en.unit,reps});continue;}
+          if(st.dropSet)continue;
           if(!groups.has(key))groups.set(key,{name:en.exercise,gear,assist,part:en.bodyPart,points:[]});
           if(!byGroup.has(key))byGroup.set(key,[]);
           const load=toKg(w,en.unit);
@@ -1639,9 +1648,13 @@ var APP_VERSION="v1.8";
         }
       }
       if(count){days.add(day);sets+=count;volume+=Number.isFinite(s.totalVolume)?s.totalVolume:sessionVolume;}
-      for(const [key,rows] of byGroup)groups.get(key).points.push({day,id:s.id,rows,estimate:representative(rows)});
+      for(const [key,rows] of byGroup)groups.get(key).points.push({day,id:s.id,rows,warmup:warmups.get(key),estimate:representative(rows)});
     }
-    for(const g of groups.values()){
+    return {groups:[...groups.values()],days:days.size,sets,volume};
+  }
+  function trainingReport(source){
+    const data=collectTraining(source),events=[];
+    for(const g of data.groups){
       const best=new Map(),daily=new Map();
       function record(p,key,label,value,unit,detail=''){
         const old=best.get(key);
@@ -1665,7 +1678,7 @@ var APP_VERSION="v1.8";
       for(const {p,value} of daily.values())record(p,'day','일간 종목 볼륨',value,'kg');
     }
     events.sort((a,b)=>b.day-a.day);
-    return {groups:[...groups.values()],events,days:days.size,sets,volume};
+    return {...data,events};
   }
   function weeklySeries(points){
     const buckets=new Map();
@@ -1713,35 +1726,60 @@ var APP_VERSION="v1.8";
     if(trend)svg+=line(trend.first,trend.at(trend.first),trend.last,trend.at(trend.last),'#bd6819','5 4');
     return svg+'</svg><small>점 · 세션　남색 · 주간 중앙값　초록 · 4주 평균　점선 · 장기 추세<br>빈 점은 13회 이상으로 추정한 참고값이에요.</small>';
   }
-  function plateauHint(g){
-    const last=latest(g.points),week=weekOf(last.day);
-    if(dayStamp(todayISO())-last.day>14)return '';
-    const recent=[week-14,week-7,week].map(w=>g.points.filter(p=>weekOf(p.day)===w));
-    if(recent.some(a=>!a.length))return '';
-    const loads=[...new Set(last.rows.map(r=>r.load))].sort((a,b)=>g.assist?a-b:b-a);
-    for(const load of loads){
-      const atLoad=p=>p.rows.filter(r=>Math.abs(load-r.load)<0.0005);
-      const sets=recent.map(weekPoints=>weekPoints.map(atLoad).filter(a=>a.length).sort((a,b)=>Math.max(...b.map(r=>r.reps))-Math.max(...a.map(r=>r.reps)))[0]);
-      if(sets.some(a=>!a))continue;
-      const peak=sets.map(a=>Math.max(...a.map(r=>r.reps)));
-      if(!peak.every(n=>n===peak[0]))continue;
-      const n=Math.min(...sets.map(a=>a.length));
-      const total=a=>a.slice(0,n).reduce((s,r)=>s+r.reps,0);
-      const first=sets[2][0],label=(g.assist?'보조 ':'')+fmt(first.w)+first.unit;
-      let note='3주간 '+label+'에서 최고 '+peak[0]+'회예요. ';
-      if(total(sets[2])>total(sets[0]))note+='같은 세트 수의 총 반복은 '+total(sets[0])+' → '+total(sets[2])+'회로 늘었어요. ';
-      if(first.rir!=null&&+first.rir===0)return note+'다음 운동 첫 본세트 목표는 '+label+' × '+first.reps+'회예요. 지난번과 같은 자세로 반복한 뒤 RIR를 기록해 보세요.';
-      const range=repRangeFor(g.part);
-      if(first.reps>=range.hi){
-        const heavier=g.points.flatMap(p=>p.rows).filter(r=>r.unit===first.unit&&(g.assist?r.w<first.w:r.w>first.w)&&r.reps>=range.lo).sort((a,b)=>Math.abs(a.w-first.w)-Math.abs(b.w-first.w))[0];
-        if(heavier)return note+'다음 운동 첫 본세트 목표는 '+(g.assist?'보조 ':'')+fmt(heavier.w)+heavier.unit+' × '+range.lo+'회예요.';
-        return note+'다음 운동은 '+label+' × '+range.hi+'회를 유지하고 후속 세트도 같은 횟수를 목표로 해보세요.';
-      }
-      return note+'다음 운동 첫 본세트 목표는 '+label+' × '+(first.reps+1)+'회예요. 후속 세트는 지난 횟수를 유지해 보세요.';
+  // 각 주에서 가장 최근의 같은 구성 세션을 비교한다. 웜업/드롭은 수집 단계에서 제외한다.
+  function nextWorkoutPlan(g){
+    const last=latest(g.points),rows=last.rows,first=rows[0],range=repRangeFor(g.part);
+    const total=a=>a.reduce((n,r)=>n+r.reps,0);
+    const peak=a=>Math.max(...a.map(r=>r.reps));
+    const sameLoad=(a,b)=>Math.abs(a.load-b.load)<0.0005&&(!g.assist||
+      (a.kg!=null&&b.kg!=null&&Math.abs(a.kg-b.kg)<0.01));
+    const comparable=p=>p.rows.length===rows.length&&rows.every((r,i)=>sameLoad(r,p.rows[i]));
+    const week=weekOf(last.day);
+    const previous=latest(g.points.filter(p=>weekOf(p.day)===week-7&&comparable(p)));
+    const comparableNow=g.points.filter(p=>weekOf(p.day)===week&&comparable(p));
+    const n=total(rows);
+    const plan={load:first.load,unit:first.unit,reps:Math.min(first.reps+1,range.hi),assist:g.assist,summary:'',strategy:''};
+    let flat=false;
+    if(previous&&dayStamp(todayISO())-last.day<=14){
+      const before=total(previous.rows);
+      plan.summary=rows.length+'세트 총 '+before+' → '+n+'회';
+      // 주중 더 높은 기록이 있거나 서로 다른 중량의 세트 사이에서 횟수가 이동하면 정체로 단정하지 않는다.
+      const matchedReps=p=>p.rows.every((r,i)=>r.reps===rows[i].reps);
+      flat=before===n&&peak(previous.rows)===peak(rows)&&
+        (rows.every(r=>sameLoad(r,first))||matchedReps(previous))&&
+        g.points.filter(p=>weekOf(p.day)===week-7&&comparable(p)).concat(comparableNow)
+          .every(p=>total(p.rows)<=n&&peak(p.rows)<=peak(rows));
+      if(n>before)plan.summary+=' · +'+(n-before)+'회';
     }
-    return '';
+    if(first.reps>=range.hi){
+      const harder=g.points.flatMap(p=>p.rows).filter(r=>
+        (g.assist?r.load<first.load:r.load>first.load)&&r.reps>=range.lo&&
+        (!g.assist||(r.kg!=null&&first.kg!=null&&r.kg>first.kg)))
+        .sort((a,b)=>Math.abs(a.load-first.load)-Math.abs(b.load-first.load))[0];
+      if(harder){
+        plan.load=harder.load;plan.reps=range.lo;
+        plan.strategy='목표 상한을 채웠어요. 기록에서 성공한 한 단계 높은 부하로 시작해 보세요.';
+      }else{
+        const next=rows.findIndex((r,i)=>i>0&&r.reps<range.hi);
+        plan.strategy=next>=0?(next+1)+'번째 본세트에서 '+rows[next].reps+' → '+(rows[next].reps+1)+'회를 목표로 해보세요.':
+          '지난 구성의 목표 상한을 채웠어요. 같은 무게에서 세션 총 '+(n+1)+'회를 다음 도전 목표로 두세요.';
+      }
+    }else if(flat){
+      plan.strategy='이번에는 첫 본세트에 1회를 더하고 후속 세트는 지난 횟수를 목표로 해보세요. 세션 목표는 총 '+(n+1)+'회예요.';
+    }
+    if(flat&&first.reps<range.hi&&last.warmup&&last.warmup.reps>=10){
+      const w=last.warmup;
+      plan.strategy='마지막 웜업은 '+(g.assist?'보조 ':'')+fmt(w.w)+w.unit+'에서 '+w.reps+' → '+(w.reps-2)+'회로 바꿔 보고, 첫 본세트에서 지난번보다 1회를 더 시도해 보세요.';
+    }
+    if(flat)plan.strategy='2주 정체 · '+plan.strategy;
+    return plan;
   }
-  let reportTab='운동량',groupIndex=0,growthMonths=3,prPeriod='주',prOffset=0;
+  function planHTML(plan,unit){
+    return '<div>'+(plan.summary?'<div>'+esc(plan.summary)+'</div>':'')+'첫 본세트 목표 <b>'+
+      (plan.assist?'보조 ':'')+fmt(fromKg(plan.load,unit))+esc(unit)+' × '+plan.reps+'회</b>'+
+      (plan.strategy?'<div>'+esc(plan.strategy)+'</div>':'')+'</div>';
+  }
+  let reportTab='운동량',growthPart='',growthKey='',growthMonths=3,prPeriod='주',prOffset=0;
   function reportTabs(v){
     const tabs=el('div',{class:'subtabs'});
     for(const name of ['운동량','성장 분석','누적 성과']){
@@ -1760,15 +1798,25 @@ var APP_VERSION="v1.8";
   }
   function growthReport(v,data){
     if(!data.groups.length){v.appendChild(el('div',{class:'card'},'본세트를 기록하면 종목별 성장 분석이 표시돼요.'));return;}
-    groupIndex=Math.min(groupIndex,data.groups.length-1);
-    const g=data.groups[groupIndex],today=dayStamp(todayISO());
-    const controls=el('div',{class:'card'},'<label>종목 · 장비 <select aria-label="종목과 장비">'+data.groups.map((g,i)=>'<option value="'+i+'" '+(i===groupIndex?'selected':'')+'>'+esc(g.name+' · '+(g.gear||'장비 미지정')+(g.assist?' · 어시스트':''))+'</option>').join('')+'</select></label><div class="subtabs" style="margin:12px 0 0">'+[1,3,6,12,0].map(m=>'<button data-month="'+m+'" class="'+(m===growthMonths?'on':'')+'">'+(m?m+'개월':'전체')+'</button>').join('')+'</div>');
-    controls.querySelector('select').onchange=e=>{groupIndex=+e.target.value;renderReport();};
+    const parts=[...new Set(data.groups.map(g=>g.part||'기타'))];
+    if(!parts.includes(growthPart))growthPart=BODY_PARTS.find(p=>parts.includes(p))||parts[0];
+    const groups=data.groups.filter(g=>(g.part||'기타')===growthPart).sort((a,b)=>a.name.localeCompare(b.name,'ko'));
+    const key=g=>JSON.stringify([g.name,g.gear,g.assist]);
+    const g=groups.find(g=>key(g)===growthKey)||groups[0],today=dayStamp(todayISO());
+    growthKey=key(g);
+    const controls=el('div',{class:'card'},'<h2>종목별 성장</h2><div class="catrow">'+
+      [...new Set(BODY_PARTS.concat(parts))].filter(p=>parts.includes(p)).map(p=>'<button class="catchip'+(p===growthPart?' on':'')+'" data-part="'+esc(p)+'">'+esc(p)+'</button>').join('')+
+      '</div><label class="growth-select">종목<select aria-label="종목">'+groups.map((item,i)=>'<option value="'+i+'" '+(item===g?'selected':'')+'>'+esc(item.name+(item.gear?' · '+item.gear:'')+(item.assist?' · 어시스트':''))+'</option>').join('')+'</select></label><div class="catrow growth-period">'+
+      [1,3,6,12,0].map(m=>'<button data-month="'+m+'" class="catchip'+(m===growthMonths?' on':'')+'">'+(m?m+'개월':'전체')+'</button>').join('')+'</div>');
+    $$(controls,'[data-part]').forEach(b=>b.onclick=()=>{growthPart=b.dataset.part;renderReport();});
+    controls.querySelector('select').onchange=e=>{growthKey=key(groups[+e.target.value]);renderReport();};
     $$(controls,'[data-month]').forEach(b=>b.onclick=()=>{growthMonths=+b.dataset.month;renderReport();});
     v.appendChild(controls);
     const points=g.points.filter(p=>!growthMonths||p.day>=monthsBefore(today,growthMonths));
     const weeks=weeklySeries(points),trend=trendFor(weeks);
     const card=html=>v.appendChild(el('div',{class:'card'},html));
+    const plan=nextWorkoutPlan(g);
+    card('<h2>다음 운동 목표</h2>'+planHTML(plan,plan.unit));
     card('<h2>추정 1RM · kg</h2>'+growthChart(points,weeks,trend)+'<p class="muted">'+(trend?'기간 추세 '+changeText(trend.at(trend.last),trend.at(trend.first),'kg'):'장기 추세 판단 보류 · 6주에 걸쳐 비교 가능한 주간 기록 4개가 필요해요.')+'</p>');
     const eligible=g.points.filter(p=>p.estimate&&!p.estimate.low),now=latest(eligible);
     if(now){
@@ -1796,7 +1844,7 @@ var APP_VERSION="v1.8";
       }
       card(html);
     }
-    const hint=plateauHint(g);if(hint)card('<h2>다음 운동 목표</h2><p>'+esc(hint)+'</p>');
+
     card('<small>본세트의 실제 반복으로 Epley 추정값을 계산해요. 13회 이상만 있는 세션은 성장률·추세·1RM PR에서 제외해요. 어시스트 운동은 당시 체중 기록이 있어야 유효 중량을 계산할 수 있어요.</small>');
   }
   function achievementReport(v,data){
@@ -1818,10 +1866,10 @@ var APP_VERSION="v1.8";
     v.appendChild(box);
   }
   function renderReport(){
-    var v=$("#view-report");v.innerHTML="";reportTabs(v);
+    var v=$("#view-report");v.innerHTML="";
     const data=trainingReport(sessions);
-    if(reportTab==='성장 분석')return growthReport(v,data);
-    if(reportTab==='누적 성과')return achievementReport(v,data);
+    if(reportTab==='성장 분석'){reportTabs(v);return growthReport(v,data);}
+    if(reportTab==='누적 성과'){reportTabs(v);return achievementReport(v,data);}
     var cur=volByPartInWeek(weekOffset),prev=volByPartInWeek(weekOffset-1);
     var b=cur.bounds;
     var rangeLbl=(weekOffset===0?"이번 주":weekOffset===-1?"지난 주":(+b.startISO.slice(5,7))+"월 "+(Math.floor((+b.startISO.slice(8))/7)+1)+"주");
@@ -1831,7 +1879,7 @@ var APP_VERSION="v1.8";
         (weekOffset!==0?'<button class="btn sm ghost" id="wThis">이번 주</button>':'')+
         '<button class="icon-btn" id="wPrev">‹</button>'+
         '<button class="icon-btn" id="wNext"'+(weekOffset>=0?' disabled style="opacity:.35"':"")+'>›</button></div>');
-    v.appendChild(wn);
+    v.appendChild(wn);reportTabs(v);
     $("#wPrev",wn).onclick=function(){weekOffset--;repSelDay=-1;renderReport();};
     $("#wNext",wn).onclick=function(){if(weekOffset<0){weekOffset++;repSelDay=-1;renderReport();}};
     if($("#wThis",wn))$("#wThis",wn).onclick=function(){weekOffset=0;repSelDay=-1;renderReport();};
@@ -1998,6 +2046,42 @@ var APP_VERSION="v1.8";
     return pct>=90?"#2FB344":pct>=70?"#F5C518":"#EF5B5B";
   }
 
+  // 정중선 왼쪽의 윤곽과 근육을 그린 후 대칭 복제한다. 각 근육은 독립적으로 채색한다.
+  function recoveryFigure(side,color){
+    const front=side==='front', neutral='#d4d7da', stationary='#aeb4ba';
+    const path=(d,fill)=>'<path d="'+d+'" fill="'+fill+'"/>';
+    const muscle=(group,d)=>'<path data-muscle="'+group+'" fill="'+color(group,side)+'" d="'+d+'"/>';
+    const half=path('M147 76 C125 75 116 91 116 114 Q108 111 116 136 Q119 145 124 144 L124 158 Q125 178 111 185 L72 198 Q46 197 38 226 Q29 253 32 278 Q25 308 30 330 Q18 362 20 396 L22 420 Q15 438 15 453 L17 480 Q20 493 23 474 L25 452 L22 484 Q24 495 28 480 L31 452 L28 481 Q31 489 34 474 L36 451 L34 469 Q37 476 40 460 L43 442 Q49 460 51 451 L47 431 L43 416 Q52 387 61 359 L66 332 Q65 308 72 279 Q82 292 77 322 L68 365 Q60 401 68 451 Q70 512 82 566 Q82 596 78 624 Q65 659 72 702 L77 752 Q76 773 66 791 Q58 799 61 804 Q66 813 86 811 Q99 808 101 797 L108 773 Q111 767 107 752 Q108 716 118 683 Q127 658 116 628 Q111 604 119 577 Q133 536 137 495 L147 474 Z',neutral);
+    const shorts=path('M65 374 Q106 386 147 384 L147 478 Q124 465 102 459 L68 451 Q61 414 65 374Z','#59616a');
+    let regions=muscle('측면어깨','M37 263 Q33 226 49 208 Q61 195 78 198 Q54 218 42 259 L40 275Z');
+    regions+=muscle(front?'전면어깨':'후면어깨','M42 256 Q48 218 81 198 L102 199 Q85 215 72 245 L47 288 Q39 286 42 256Z');
+    regions+=muscle(front?'이두':'삼두','M47 277 Q55 265 72 247 Q88 258 82 291 Q78 320 63 330 Q49 339 43 318 Q39 299 47 277Z');
+    regions+=muscle('팔','M41 317 Q46 339 62 332 Q70 329 65 349 Q59 387 43 424 L20 420 Q17 390 24 360 Q30 331 41 317Z');
+    if(front){
+      regions+=muscle('가슴','M144 206 Q139 193 116 198 Q92 197 80 224 L72 246 Q89 273 112 276 Q137 277 144 263 Q149 238 144 206Z');
+      regions+=path('M142 280 Q121 285 119 298 Q130 303 144 294Z M143 300 Q119 300 118 314 Q128 322 143 314Z M144 320 Q124 322 121 338 Q133 344 144 334Z M144 341 Q127 343 129 364 L144 381Z',stationary);
+      regions+=path('M82 277 Q90 297 110 306 L113 329 Q96 311 85 306Z M83 312 Q102 329 116 354 L120 377 Q96 367 82 342Z',stationary);
+      regions+=muscle('하체','M69 454 Q85 454 108 462 Q107 517 113 555 L105 584 Q95 562 82 544 Q69 507 69 454Z');
+      regions+=muscle('하체','M109 463 Q129 467 138 477 Q138 516 121 557 L111 576 Q119 530 109 496Z');
+      regions+=muscle('하체','M84 557 Q103 578 105 606 Q107 621 115 615 Q109 594 117 573 Q109 586 107 589Z');
+      regions+=muscle('하체','M81 626 Q87 631 91 628 Q88 694 97 752 L78 754 Q72 708 73 674 Q74 645 81 626Z');
+      regions+=muscle('하체','M95 632 Q109 632 115 624 Q129 655 116 687 L103 744 Q96 694 95 632Z');
+    }else{
+      regions+=muscle('등','M145 147 Q135 149 127 163 Q117 183 87 196 Q104 208 119 228 L145 274Z');
+      regions+=muscle('등','M84 205 Q74 221 68 242 Q84 254 111 265 L139 284 Q120 248 104 225Z');
+      regions+=muscle('등','M70 246 Q89 262 113 269 L144 290 L144 365 Q123 342 100 328 Q81 310 70 279Z');
+      regions+=muscle('등','M77 299 Q92 326 108 339 Q126 354 139 373 L77 371 Q84 348 77 299Z');
+      regions+=muscle('하체','M145 390 Q123 373 103 384 Q77 399 72 433 Q68 455 83 461 Q109 476 142 463 Q147 449 145 390Z');
+      regions+=muscle('하체','M73 461 Q89 475 109 474 Q103 520 106 553 L88 598 Q75 563 74 525Z');
+      regions+=muscle('하체','M115 475 Q129 477 141 470 Q139 524 122 564 L111 586 Q114 538 109 516Z');
+      regions+=muscle('하체','M87 608 Q99 608 101 630 Q103 659 91 691 Q80 703 76 679 Q72 644 87 608Z');
+      regions+=muscle('하체','M108 616 Q120 611 125 640 Q133 674 113 697 Q103 697 101 675 Q104 649 108 616Z');
+    }
+    const mirror=s=>s+'<g transform="translate(294 0) scale(-1 1)">'+s+'</g>';
+    const face=path('M147 76 C123 76 114 96 116 118 Q112 112 112 121 Q111 140 119 146 Q131 166 147 168 Q163 166 175 146 Q183 140 182 121 Q182 112 178 118 C180 96 171 76 147 76Z','#cbced1');
+    return '<svg viewBox="6 66 282 758" role="img" aria-label="부위별 회복 상태 '+(front?'정면':'후면')+'" style="display:block;width:100%;height:clamp(320px,46vh,420px);margin:auto"><g stroke="white" stroke-width="2.4" stroke-linejoin="round">'+mirror(half)+mirror(shorts)+mirror(regions)+face+'</g></svg>';
+  }
+
   var recSide="front";
   function renderRecovery(){
     var v=$("#view-recovery");v.innerHTML="";
@@ -2012,9 +2096,9 @@ var APP_VERSION="v1.8";
     var card=el("div",{class:"card"});
     card.innerHTML=
       '<h2 style="margin-bottom:4px">근육 회복도 <span class="badge">추정</span></h2>'+
-      '<div class="muted" style="font-size:13px;margin-bottom:12px">운동 볼륨과 경과 시간에 협응근의 간접 자극을 더한 추정치예요. 실제 회복 상태와 다를 수 있어요. <b style="color:#37B24D">초록=회복</b> · <b style="color:#EF5B5B">빨강=피로</b></div>'+
+      '<div class="muted" style="font-size:13px;margin-bottom:12px">운동 볼륨과 경과 시간에 협응근의 간접 자극을 더한 추정치예요. 실제 회복 상태와 다를 수 있어요. <b style="color:#37B24D">초록=회복</b> · <b style="color:#957000">노랑=회복 중</b> · <b style="color:#EF5B5B">빨강=피로</b></div>'+
       '<div class="subtabs" id="recTabs"><button data-s="front" class="'+(recSide==="front"?"on":"")+'">정면</button><button data-s="back" class="'+(recSide==="back"?"on":"")+'">후면</button></div>'+
-      '<svg viewBox="0 0 200 466" style="width:100%;max-width:260px;display:block;margin:2px auto 0">'+muscleFigureSVG(0,recSide,cf)+'</svg>';
+      recoveryFigure(recSide,cf);
     v.appendChild(card);
     $$(card,"#recTabs button").forEach(function(b){b.onclick=function(){recSide=b.getAttribute("data-s");renderRecovery();};});
 
