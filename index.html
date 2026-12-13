@@ -130,11 +130,13 @@
   .hcell .hn{min-width:2.6em;font-size:15px;font-weight:700}
   .hcell .u{font-size:12px;color:var(--ink-faint);font-weight:400}
   .hset-rir{text-align:right;font-size:11px;color:var(--ink-faint);white-space:nowrap}
-  .setgrid{display:grid;grid-template-columns:56px 1fr 12px 1fr 1fr 26px;gap:6px;align-items:center;margin-bottom:6px;border-radius:8px}
+  .setgrid{display:grid;grid-template-columns:82px minmax(0,1fr) 12px 1fr 1fr 26px;gap:6px;align-items:center;margin-bottom:6px;border-radius:8px}
+  .set-grip{padding:0;width:22px;height:36px;display:grid;place-items:center;flex:none;cursor:grab;color:var(--ink-soft);touch-action:none;user-select:none;-webkit-user-select:none}
+  .setgrid input.num{min-width:0}
   .set-kind{border:1px solid var(--line);background:var(--card);border-radius:6px;min-width:28px;min-height:32px;padding:2px;color:var(--ink);font:inherit;cursor:pointer}
   .set-kind.on{background:var(--accent);color:white;border-color:var(--accent)}
   .set-kind.drop-set{background:var(--danger);color:white;border-color:var(--danger)}
-  .setgrid.no-rir{grid-template-columns:56px 1fr 12px 1fr 26px}
+  .setgrid.no-rir{grid-template-columns:82px minmax(0,1fr) 12px 1fr 26px}
   .setgrid.done{background:var(--good-soft)}
   .setgrid .idx{display:flex;align-items:center;gap:5px;font-family:var(--mono);font-size:12px;color:var(--ink-faint)}
   .setgrid .idx .setchk{width:20px;height:20px;margin:0;accent-color:var(--good);flex:none}
@@ -282,6 +284,7 @@
   .scrim{position:fixed;inset:0;background:rgba(15,20,30,.42);z-index:50;display:none;align-items:flex-end;justify-content:center;touch-action:none;overscroll-behavior:none}
   .scrim.open{display:flex}
   body.noscroll{overflow:hidden}
+  #sheet #summarySvg{max-height:calc(80vh - 100px);max-height:calc(80dvh - 100px)}
   .sheet{background:var(--card);width:100%;max-width:560px;border-radius:20px 20px 0 0;padding:20px 18px calc(22px + env(safe-area-inset-bottom));box-shadow:0 -8px 40px rgba(0,0,0,.2);animation:up .22s ease;max-height:88vh;overflow:auto;touch-action:pan-y;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
   @media(min-width:560px){.scrim{align-items:center}.sheet{border-radius:20px}}
   @keyframes up{from{transform:translateY(24px);opacity:.6}to{transform:none;opacity:1}}
@@ -336,7 +339,7 @@
 "use strict";
 
 // 앱 버전 — 업데이트 반영 확인용. 새로 배포할 때마다 올린다.
-var APP_VERSION="v1.8.2";
+var APP_VERSION="v1.8.3";
 
 /* ============================================================
    상수 · 연구 근거 (RPE/RIR + Epley)
@@ -571,7 +574,8 @@ var APP_VERSION="v1.8.2";
   // [data-drag-handle] 를 길게 눌러(롱프레스) 끌어 재배치. 드롭 시 setArr(재배열된 배열) 호출.
   var LONGPRESS_MS=320, DRAG_CANCEL_PX=10;
   function enableDragSort(listEl,getArr,setArr){
-    $$(listEl,"[data-drag-handle]").forEach(function(handle){
+    const rows=()=>$$(listEl,":scope > [data-row]");
+    $$(listEl,"[data-drag-handle]").filter(h=>h.closest("[data-row]").parentElement===listEl).forEach(function(handle){
       handle.style.touchAction="none";
       handle.addEventListener("pointerdown",function(e){
         var row=e.target.closest("[data-row]");if(!row)return;
@@ -592,7 +596,7 @@ var APP_VERSION="v1.8.2";
           row.style.transform="translateY("+tY+"px)";
         }
         function reorder(y){  // 커서가 다른 행의 중앙을 넘으면 그 자리로 재배치(FLIP 애니메이션)
-          var sibs=$$(listEl,"[data-row]").filter(function(c){return c!==row;}),ref=null;
+          var sibs=rows().filter(function(c){return c!==row;}),ref=null;
           for(var i=0;i<sibs.length;i++){var rc=sibs[i].getBoundingClientRect();if(y<rc.top+rc.height/2){ref=sibs[i];break;}}
           var move2=ref?(ref.previousElementSibling!==row):(listEl.lastElementChild!==row);
           if(!move2)return;
@@ -603,26 +607,40 @@ var APP_VERSION="v1.8.2";
             f.el.getBoundingClientRect();  // 리플로우 강제
             f.el.style.transition="transform .18s ease";f.el.style.transform="";});
         }
+        const scroller=listEl.closest(".sheet")||document.scrollingElement;
+        let frame=0,pointerY=sy;
+        function scrollEdge(){
+          frame=0;
+          const bounds=scroller===document.scrollingElement?{top:0,bottom:window.innerHeight}:scroller.getBoundingClientRect();
+          const y=pointerY,top=bounds.top+64,bottom=bounds.bottom-72;
+          const step=y<top?-Math.min(14,top-y):y>bottom?Math.min(14,y-bottom):0;
+          if(!step)return;
+          const before=scroller.scrollTop;
+          scroller.scrollTop+=step;
+          if(scroller.scrollTop!==before){reorder(y);follow(y);frame=requestAnimationFrame(scrollEdge);}
+        }
         function move(ev){
+          if(ev.pointerId!==e.pointerId)return;
           if(!active){  // 홀드 전에 움직이면(스크롤/탭) 취소
             if(Math.abs(ev.clientX-sx)>DRAG_CANCEL_PX||Math.abs(ev.clientY-sy)>DRAG_CANCEL_PX){clearTimeout(hold);endDrag();}
             return;
           }
-          ev.preventDefault();reorder(ev.clientY);follow(ev.clientY);
+          ev.preventDefault();pointerY=ev.clientY;reorder(pointerY);follow(pointerY);
+          if(listEl.classList.contains("set-list")&&!frame)frame=requestAnimationFrame(scrollEdge);
         }
-        function up(){
-          clearTimeout(hold);
+        function up(ev){
+          if(ev.pointerId!==e.pointerId)return;
+          cancelAnimationFrame(frame);clearTimeout(hold);
           document.removeEventListener("pointermove",move,true);document.removeEventListener("pointerup",up,true);document.removeEventListener("pointercancel",up,true);
           if(!active){clearStyles();return;}
-          var order=$$(listEl,"[data-row]").map(function(c){return +c.getAttribute("data-idx");});
+          var order=rows().map(function(c){return +c.getAttribute("data-idx");});
           var changed=order.some(function(v,i){return v!==i;});
-          if(!changed&&Math.abs(tY)<2){clearStyles();return;}
-          // 놓으면 제자리로 스르륵 안착
-          row.style.transition="transform .17s cubic-bezier(.2,.7,.3,1)";row.style.transform="translateY(0px)";
-          var done=false;
-          function fin(){if(done)return;done=true;row.removeEventListener("transitionend",fin);clearStyles();
-            if(changed){var arr=getArr();setArr(order.map(function(idx){return arr[idx];}));}}
-          row.addEventListener("transitionend",fin);setTimeout(fin,220);
+          clearStyles();
+          if(ev.type==="pointercancel"){
+            rows().sort((a,b)=>+a.dataset.idx-b.dataset.idx).forEach(c=>listEl.appendChild(c));
+          }else if(changed){
+            const arr=getArr();setArr(order.map(idx=>arr[idx]));
+          }
         }
         function endDrag(){  // 활성화 전 취소
           document.removeEventListener("pointermove",move,true);document.removeEventListener("pointerup",up,true);document.removeEventListener("pointercancel",up,true);
@@ -745,17 +763,20 @@ var APP_VERSION="v1.8.2";
         '<button data-act="setMode" data-ei="'+ei+'" data-m="assist" class="'+(isAssist(en)?"on":"")+'">어시스트</button>'+
       '</span>'+(isAssist(en)?'<span class="inc-lbl">체중 '+fmt(fromKg(+en.bodyweightKg||+settings.bodyweightKg||70,en.unit))+en.unit+' − 입력</span>':'')+'</div>'+
       '<div class="setgrid set-head'+(settings.rirEnabled===false?' no-rir':'')+'"><div></div><div>'+(isAssist(en)?'어시스트':'무게')+'('+esc(en.unit)+')</div><div></div><div>횟수</div>'+(settings.rirEnabled===false?'':'<div>RIR</div>')+'<div></div></div>';
+    const setList=el("div",{class:"set-list","data-entry":String(ei)});
+    wrap.appendChild(setList);
     en.sets.forEach(function(st,si){
-      var g=el("div",{class:"setgrid"+(st.done?" done":"")+(settings.rirEnabled===false?' no-rir':'')});
+      var g=el("div",{"data-row":"1","data-idx":String(si),class:"setgrid"+(st.done?" done":"")+(settings.rirEnabled===false?' no-rir':'')});
       g.innerHTML=
-        '<div class="idx"><button type="button" class="set-kind'+(st.warmup?' on':st.dropSet?' drop-set':'')+'" data-act="warmup" data-ei="'+ei+'" data-si="'+si+'" aria-label="'+(si+1)+'세트 유형: '+(st.warmup?'웜업':st.dropSet?'드롭세트':'일반')+' · 누르면 변경">'+(st.warmup?'W':st.dropSet?'D':si+1)+'</button><input type="checkbox" class="setchk" data-chk="1" data-ei="'+ei+'" data-si="'+si+'"'+(st.done?" checked":"")+' title="세트 완료"></div>'+
+        '<div class="idx"><span class="set-grip" data-drag-handle title="길게 눌러 세트 순서 변경">⠿</span><button type="button" class="set-kind'+(st.warmup?' on':st.dropSet?' drop-set':'')+'" data-act="warmup" data-ei="'+ei+'" data-si="'+si+'" aria-label="'+(si+1)+'세트 유형: '+(st.warmup?'웜업':st.dropSet?'드롭세트':'일반')+' · 누르면 변경">'+(st.warmup?'W':st.dropSet?'D':si+1)+'</button><input type="checkbox" class="setchk" data-chk="1" data-ei="'+ei+'" data-si="'+si+'"'+(st.done?" checked":"")+' title="세트 완료"></div>'+
         '<input class="num" inputmode="decimal" data-f="weight" data-ei="'+ei+'" data-si="'+si+'" value="'+(st.weight===""||st.weight==null?"":st.weight)+'" placeholder="0">'+
         '<div class="x">×</div>'+
         '<input class="num" inputmode="numeric" data-f="reps" data-ei="'+ei+'" data-si="'+si+'" value="'+(st.reps===""||st.reps==null?"":st.reps)+'" placeholder="0">'+
         (settings.rirEnabled===false?'':'<input class="num" inputmode="decimal" data-f="rir" data-ei="'+ei+'" data-si="'+si+'" value="'+(st.rir==null?"":st.rir)+'" placeholder="-">')+
         '<button class="rmset" data-act="rmSet" data-ei="'+ei+'" data-si="'+si+'" title="세트 삭제">✕</button>';
-      wrap.appendChild(g);
+      setList.appendChild(g);
     });
+    if(historyGroups)enableDragSort(setList,()=>en.sets,sets=>{en.sets=sets;persistActive();renderToday();});
     if(settings.rirEnabled!==false)wrap.appendChild(el("div",{class:"rir-note"},"RIR = 더 할 수 있었던 횟수 · 0~10회 · 비워도 됨"));
     wrap.appendChild(el("div",{class:"faint",style:"font-size:11px;margin-top:4px"},"세트 번호를 누르면 일반 → W(웜업) → D(드롭세트)로 바뀌어요"));
     if(historyGroups){
@@ -962,7 +983,7 @@ var APP_VERSION="v1.8.2";
         }
       }
     }
-    showSummary(sess,trainingReport(sessions).events.filter(e=>e.id===sess.id));
+    showSummary(sess);
   }
 
   // 추정 소모 칼로리: MET 기반 (Compendium of Physical Activities, 저항운동 ~5.0 MET)
@@ -1043,21 +1064,15 @@ var APP_VERSION="v1.8.2";
     return p;
   }
 
-  function buildSummarySVG(sess,prs){
+  function buildSummarySVG(sess){
     var FF="-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Segoe UI',Roboto,sans-serif";
     var FM="'JetBrains Mono','SF Mono',monospace";
     var groups={};sess.entries.forEach(function(en){groups[en.bodyPart]=true;   // 도식은 팔을 이두/삼두로 나눠 칠함
       recGroupsFor(en).forEach(function(g){groups[g]=true;});});
     var cf=function(g){return groups[g]?MUSCLE_HI:MUSCLE_BASE;};
-    var parts=BODY_PARTS.filter(function(p){return groups[p];});
-    var n=sess.entries.length;
+    var parts=[...new Set(sess.entries.map(en=>en.bodyPart||"기타"))];
     var vol=sess.totalVolume, cal=estimateCalories(sess.durationSec);
-    var rowsTop=760, rowH=34;
-    var base=rowsTop+n*rowH;
-    var prCount=Math.min(prs.length,3);
-    if(prCount)base=base+16+10+prCount*28;
-    var Hgt=base+28;
-
+    var Hgt=700;
     var P=[];
     P.push('<svg id="summarySvg" data-date="'+esc(sess.date)+'" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 '+Hgt+'" style="width:100%;height:auto;display:block;border-radius:14px;border:1px solid #E7E9EE">');
     P.push('<rect x="0" y="0" width="720" height="'+Hgt+'" fill="#ffffff"/>');
@@ -1080,33 +1095,13 @@ var APP_VERSION="v1.8.2";
       P.push('<text x="'+c[0]+'" y="640" text-anchor="middle" font-family="'+FM+'" font-size="30" font-weight="700" fill="#14171A">'+esc(c[1])+'</text>');
       P.push('<text x="'+c[0]+'" y="666" text-anchor="middle" font-family="'+FF+'" font-size="13" fill="#6b7280">'+esc(c[2])+'</text>');
     });
-    P.push('<line x1="40" y1="700" x2="680" y2="700" stroke="#E7E9EE" stroke-width="1.5"/>');
-    P.push('<text x="40" y="730" font-family="'+FF+'" font-size="15" font-weight="700" fill="#6b7280">종목별 요약</text>');
-    // 종목별 행
-    sess.entries.forEach(function(en,i){
-      var y=rowsTop+i*rowH;
-      var top=en.sets.reduce(function(a,b){return setKg(en,b)>setKg(en,a)?b:a;},en.sets[0]);
-      var evol=0;en.sets.forEach(function(s){evol+=setKg(en,s)*(+s.reps);});
-      P.push('<circle cx="46" cy="'+(y-5)+'" r="4" fill="#3b82f6"/>');
-      P.push('<text x="60" y="'+y+'" font-family="'+FF+'" font-size="16" font-weight="600" fill="#14171A">'+esc(en.exercise)+'</text>');
-      P.push('<text x="680" y="'+y+'" text-anchor="end" font-family="'+FM+'" font-size="13" fill="#6b7280">'+en.sets.length+'세트 · 최고 '+esc(fmt(top.weight)+en.unit+"×"+top.reps)+' · '+esc(fmt(evol))+'kg</text>');
-    });
-    // PR
-    if(prCount){
-      var py=base-prCount*28-6;
-      P.push('<text x="40" y="'+py+'" font-family="'+FF+'" font-size="14" font-weight="700" fill="#E0662A">🔥 이번 세션 신기록</text>');
-      prs.slice(0,3).forEach(function(p,i){
-        var ly=py+22+i*28;
-        P.push('<text x="46" y="'+ly+'" font-family="'+FF+'" font-size="14" fill="#E0662A">'+esc(p.name)+' · '+esc(p.label)+' '+fmt(p.value)+esc(p.unit)+' 갱신</text>');
-      });
-    }
     P.push('</svg>');
     return P.join("");
   }
 
-  function showSummary(sess,prs){
+  function showSummary(sess){
     openSheet(
-      buildSummarySVG(sess,prs)+(prs.length?'<h3>이번 운동 개인 기록</h3>'+eventList(prs):'')+
+      buildSummarySVG(sess)+
       '<div class="btn-row" style="margin-top:14px">'+
         '<button class="btn ghost" id="saveImg">📷 이미지 저장</button>'+
         '<button class="btn primary" id="closeSum">확인</button>'+
@@ -1188,6 +1183,10 @@ var APP_VERSION="v1.8.2";
       openSheet('<h3>운동 기록 수정</h3><p class="sub">'+esc(draft.date)+' · 단위를 바꾸면 입력 숫자는 그대로 유지돼요.</p><form id="sessionEditForm">'+content+'<div class="btn-row"><button type="button" class="btn ghost" id="editCancel">취소</button><button type="submit" class="btn primary">저장</button></div></form>');
       scrimClose=cancel;
       var form=$("#sessionEditForm");
+      $$(form,'.set-list').forEach(list=>{
+        const en=draft.entries[+list.dataset.entry];
+        enableDragSort(list,()=>en.sets,sets=>{en.sets=sets;draw();});
+      });
       $$(form,'[data-edit-entry]').forEach(function(b){b.onclick=function(){
         draft.entries[+b.getAttribute('data-edit-entry')][b.getAttribute('data-edit-field')]=b.getAttribute('data-edit-value');draw();
       };});
