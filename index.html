@@ -339,7 +339,7 @@
 "use strict";
 
 // 앱 버전 — 업데이트 반영 확인용. 새로 배포할 때마다 올린다.
-var APP_VERSION="v1.8.3";
+var APP_VERSION="v1.8.4";
 
 /* ============================================================
    상수 · 연구 근거 (RPE/RIR + Epley)
@@ -1066,34 +1066,70 @@ var APP_VERSION="v1.8.3";
 
   function buildSummarySVG(sess){
     var FF="-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Segoe UI',Roboto,sans-serif";
-    var FM="'JetBrains Mono','SF Mono',monospace";
     var groups={};sess.entries.forEach(function(en){groups[en.bodyPart]=true;   // 도식은 팔을 이두/삼두로 나눠 칠함
       recGroupsFor(en).forEach(function(g){groups[g]=true;});});
     var cf=function(g){return groups[g]?MUSCLE_HI:MUSCLE_BASE;};
     var parts=[...new Set(sess.entries.map(en=>en.bodyPart||"기타"))];
     var vol=sess.totalVolume, cal=estimateCalories(sess.durationSec);
-    var Hgt=700;
+    // Session entries contain only checked, valid sets saved by endSession.
+    // Merge repeated exercise cards without changing the order or saved data.
+    var byName=new Map();
+    sess.entries.forEach(function(en){
+      var name=en.exercise||"이름 없는 운동";
+      if(!byName.has(name))byName.set(name,{name:name,sets:0,volume:0});
+      var row=byName.get(name);
+      en.sets.forEach(function(set){row.sets++;row.volume+=setKg(en,set)*(+set.reps);});
+    });
+    var rows=Array.from(byName.values()).filter(function(row){return row.sets>0;});
+    function nameLines(name){
+      var lines=[],line="",units=0;
+      Array.from(name).forEach(function(ch){
+        // Budget extra width for Hangul, wide Latin glyphs and emoji.
+        var next=/[\w .,:()+/\-]/.test(ch)?(/^[MWmw]$/.test(ch)?1:0.69):1.12;
+        if(line&&units+next>16){lines.push(line);line="";units=0;}
+        line+=ch;units+=next;
+      });
+      if(line)lines.push(line);
+      return lines;
+    }
+    rows.forEach(function(r){r.lines=nameLines(r.name);r.height=18+r.lines.length*31;});
+    var listTop=316;
+    var Hgt=listTop+rows.reduce(function(h,r){return h+r.height;},0)+22;
     var P=[];
     P.push('<svg id="summarySvg" data-date="'+esc(sess.date)+'" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 '+Hgt+'" style="width:100%;height:auto;display:block;border-radius:14px;border:1px solid #E7E9EE">');
     P.push('<rect x="0" y="0" width="720" height="'+Hgt+'" fill="#ffffff"/>');
     P.push('<rect x="0" y="0" width="6" height="'+Hgt+'" fill="#3b82f6"/>');
     P.push('<text x="40" y="54" font-family="'+FF+'" font-size="32" font-weight="800" fill="#14171A">운동 완료</text>');
     P.push('<text x="680" y="46" text-anchor="end" font-family="'+FF+'" font-size="16" fill="#6b7280">'+esc(sess.date)+'</text>');
-    P.push('<text x="40" y="80" font-family="'+FF+'" font-size="15" fill="#9aa1ac">오늘도 수고했어요 · Training Log</text>');
-    // 근육 도식 (정면/후면)
-    P.push('<g transform="translate(140,88)">');
+    // Keep the muscle figures, but make room for the actual workout list.
+    P.push('<g transform="translate(35,75) scale(.38)">');
     P.push(muscleFigureSVG(0,"front",cf));
-    P.push(muscleFigureSVG(240,"back",cf));
-    P.push('<text x="100" y="462" text-anchor="middle" font-family="'+FF+'" font-size="14" fill="#9aa1ac">정면</text>');
-    P.push('<text x="340" y="462" text-anchor="middle" font-family="'+FF+'" font-size="14" fill="#9aa1ac">후면</text>');
+    P.push(muscleFigureSVG(220,"back",cf));
+    P.push('<text x="100" y="464" text-anchor="middle" font-family="'+FF+'" font-size="36" fill="#6b7280">정면</text>');
+    P.push('<text x="320" y="464" text-anchor="middle" font-family="'+FF+'" font-size="36" fill="#6b7280">후면</text>');
     P.push('</g>');
-    // 운동 부위
-    P.push('<text x="360" y="584" text-anchor="middle" font-family="'+FF+'" font-size="18" font-weight="700" fill="#E0662A">'+esc(parts.length?parts.join("   ·   "):"—")+'</text>');
-    // 스탯 3열
-    var cols=[[180,durLabel(sess.durationSec),"운동 시간"],[360,fmt(vol),"총 볼륨 (kg)"],[540,String(cal),"추정 소모 (kcal)"]];
+    var partsLabel=esc(parts.length?parts.join(" · "):"—");
+    var partsFit=parts.length>4?' textLength="430" lengthAdjust="spacingAndGlyphs"':'';
+    P.push('<text x="236" y="100" font-family="'+FF+'" font-size="25" font-weight="700" fill="#B54716"'+partsFit+'>'+partsLabel+'</text>');
+    var cols=[[236,"운동 시간",durLabel(sess.durationSec)],[394,"총 볼륨 (kg)",fmt(vol)],[551,"추정 소모 (kcal)",String(cal)]];
     cols.forEach(function(c){
-      P.push('<text x="'+c[0]+'" y="640" text-anchor="middle" font-family="'+FM+'" font-size="30" font-weight="700" fill="#14171A">'+esc(c[1])+'</text>');
-      P.push('<text x="'+c[0]+'" y="666" text-anchor="middle" font-family="'+FF+'" font-size="13" fill="#6b7280">'+esc(c[2])+'</text>');
+      P.push('<text x="'+c[0]+'" y="165" font-family="'+FF+'" font-size="17" fill="#6b7280">'+esc(c[1])+'</text>');
+      P.push('<text x="'+c[0]+'" y="204" font-family="'+FF+'" font-size="27" font-weight="700" fill="#14171A">'+esc(c[2])+'</text>');
+    });
+    P.push('<rect x="30" y="268" width="660" height="48" rx="8" fill="#F1F5F9"/>');
+    [[42,"start","오늘 운동 종목"],[496,"end","완료 세트"],[676,"end","볼륨 (kg)"]].forEach(function(c){
+      P.push('<text x="'+c[0]+'" y="300" text-anchor="'+c[1]+'" font-family="'+FF+'" font-size="22" font-weight="700" fill="#334155">'+c[2]+'</text>');
+    });
+    var y=listTop;
+    rows.forEach(function(row){
+      var firstY=y+33;
+      row.lines.forEach(function(line,i){
+        P.push('<text x="42" y="'+(firstY+i*31)+'" font-family="'+FF+'" font-size="25" font-weight="600" fill="#14171A">'+esc(line)+'</text>');
+      });
+      P.push('<text x="496" y="'+firstY+'" text-anchor="end" font-family="'+FF+'" font-size="25" fill="#14171A">'+row.sets+'</text>');
+      P.push('<text x="676" y="'+firstY+'" text-anchor="end" font-family="'+FF+'" font-size="25" fill="#14171A">'+esc(fmt(row.volume))+'</text>');
+      y+=row.height;
+      P.push('<path d="M42 '+y+' H676" fill="none" stroke="#E7E9EE"/>');
     });
     P.push('</svg>');
     return P.join("");
